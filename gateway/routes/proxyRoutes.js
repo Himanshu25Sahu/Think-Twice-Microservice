@@ -128,6 +128,42 @@ router.use(
   })
 );
 
+// Visitor tracking — PUBLIC (landing/login pages have no session). Identity
+// headers are stripped first so a caller can't pose as a user; optionalAuth then
+// sets them only when the cookie is a valid JWT.
+router.use(
+  '/track',
+  (req, res, next) => {
+    for (const h of ['x-user-id', 'x-user-email', 'x-user-name', 'x-client-ip']) delete req.headers[h];
+    next();
+  },
+  optionalAuth,
+  createProxyMiddleware({
+    target: ANALYTICS_SERVICE_URL,
+    changeOrigin: true,
+    pathRewrite: { '^/api/track': '/track' },
+    onProxyReq: (proxyReq, req) => {
+      forwardTraceHeaders(proxyReq, req);
+      proxyReq.setHeader('x-client-ip', req.ip || '');
+      if (req.headers['x-user-id']) {
+        proxyReq.setHeader('x-user-id', req.headers['x-user-id']);
+        proxyReq.setHeader('x-user-email', req.headers['x-user-email'] || '');
+      }
+      if (req.body && Object.keys(req.body).length) {
+        const bodyData = JSON.stringify(req.body);
+        proxyReq.setHeader('Content-Type', 'application/json');
+        proxyReq.setHeader('Content-Length', Buffer.byteLength(bodyData));
+        proxyReq.write(bodyData);
+      }
+    },
+    onError: (err, req, res) => {
+      // Tracking must never surface as a user-facing error.
+      console.error(`[GATEWAY] Track error: ${err.message} trace=${req.traceId}`);
+      res.status(202).json({ success: false });
+    },
+  })
+);
+
 // Analytics routes — requires authentication
 router.use(
   '/analytics',

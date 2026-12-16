@@ -75,7 +75,11 @@ func main() {
 	log.Print("connected to Redis")
 
 	hub := NewHub()
-	app := &App{store: store, hub: hub, members: NewMembership(orgServiceURL)}
+	tracker := NewTracker(mc.Database(dbName))
+	if err := tracker.EnsureIndexes(ctx); err != nil {
+		log.Printf("visit indexes: %v", err)
+	}
+	app := &App{store: store, hub: hub, members: NewMembership(orgServiceURL), tracker: tracker}
 
 	// One goroutine per stream. Each blocking XREADGROUP takes its own pooled
 	// connection, so a slow stream never starves the others.

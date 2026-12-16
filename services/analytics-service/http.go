@@ -3,8 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -16,6 +16,7 @@ type App struct {
 	store   *Store
 	hub     *Hub
 	members *Membership
+	tracker *Tracker
 }
 
 func (a *App) Routes() http.Handler {
@@ -30,6 +31,8 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("GET /analytics/user/{userId}", a.handleUser)
 	mux.HandleFunc("GET /analytics/overview", a.handleOverview)
 	mux.HandleFunc("GET /analytics/stream", a.handleStream)
+	// Public: the gateway sets x-user-id only when the auth cookie is valid.
+	mux.HandleFunc("POST /track", a.handleTrack)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, fmt.Sprintf("Route not found: %s %s", r.Method, r.URL.Path))
 	})
@@ -166,16 +169,24 @@ func (m *Membership) IsMember(ctx context.Context, orgID, userID, traceID string
 	if err != nil {
 		return false, err
 	}
-	resp.Body.Close()
+	defer resp.Body.Close()
+
+	// Only trust a "no" that org-service itself sent (its JSON body has a
+	// "success" field). A 404 from anything else - e.g. a wrong ORG_SERVICE_URL
+	// hitting Render's "no such service" page - is a config error, not a denial.
+	var body struct {
+		Success *bool `json:"success"`
+	}
+	fromOrgService := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body) == nil && body.Success != nil
 
 	var allowed bool
 	switch {
-	case resp.StatusCode == http.StatusOK:
+	case resp.StatusCode == http.StatusOK && fromOrgService:
 		allowed = true
-	case resp.StatusCode == http.StatusForbidden, resp.StatusCode == http.StatusNotFound, resp.StatusCode == http.StatusBadRequest:
+	case fromOrgService && (resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusBadRequest):
 		allowed = false
 	default:
-		return false, errors.New("org-service returned " + resp.Status)
+		return false, fmt.Errorf("unexpected response from org-service at %s: %s (check ORG_SERVICE_URL)", m.baseURL, resp.Status)
 	}
 
 	m.mu.Lock()
