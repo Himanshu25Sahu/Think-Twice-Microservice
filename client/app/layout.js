@@ -1,6 +1,7 @@
 import React from 'react';
 import ReduxProvider from '@/components/providers/ReduxProvider';
 import ServiceWorkerRegistrar from '@/components/pwa/ServiceWorkerRegistrar';
+import AnalyticsTracker from '@/components/providers/AnalyticsTracker';
 import '@/app/globals.css';
 
 export const metadata = {
@@ -39,6 +40,7 @@ export default function RootLayout({ children }) {
           {children}
         </ReduxProvider>
         <ServiceWorkerRegistrar />
+        <AnalyticsTracker />
       </body>
     </html>
   );
